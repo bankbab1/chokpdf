@@ -21,6 +21,7 @@ export interface Field {
   value: string
   checked?: boolean
   added?: boolean
+  checkMark?: boolean
   fontSize?: number | null
 }
 
@@ -128,9 +129,24 @@ export function fieldSize(field: Field) {
   return measured > available ? size * available / measured : size
 }
 
+export const checkMarkPath = 'M 2 6.5 L 4.5 9 L 10 3'
+
 function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   const { box: [x, y, w, h], type, multiline, alignment } = field
-  const value = type === 'text' ? field.value : field.checked ? '✓' : ''
+  if (field.checkMark) {
+    const size = Math.min(w, h)
+    ctx.save()
+    ctx.translate((x + (w - size) / 2) * scale, (y + (h - size) / 2) * scale)
+    ctx.scale(size * scale / 12, size * scale / 12)
+    ctx.strokeStyle = '#101c32'
+    ctx.lineWidth = 1.6
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    ctx.stroke(new Path2D(checkMarkPath))
+    ctx.restore()
+    return []
+  }
+  const value = type === 'text'  ? field.value : field.checked ? '✓' : ''
   if (!value) return []
   const size = fieldSize(field)
   ctx.save()

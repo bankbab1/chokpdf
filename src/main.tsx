@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, MouseEvent, PointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createPDF, fieldSize, getSheet, loadEditorFonts, loadPDF, startRender } from './pdf'
+import { checkMarkPath, createPDF, fieldSize, getSheet, loadEditorFonts, loadPDF, startRender } from './pdf'
 import type { Field, Sheet } from './pdf'
 import './style.css'
 
@@ -86,9 +86,16 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, s
       if (!field.added && field.multiline) return <textarea key={field.id} {...props} value={field.value} onChange={edit} />
       if (!field.added) return <input key={field.id} {...props} type="text" value={field.value} onChange={edit} />
       return <div key={field.id} className="group contents">
-        <textarea {...props} className={`${props.className} overflow-hidden [overflow-wrap:anywhere]`}
+        {field.checkMark ? <button type="button" autoFocus disabled={busy} aria-label={field.label}
+          className={`absolute grid place-items-center text-[#101c32] focus-visible:outline-2 focus-visible:outline-blue-700 ${selectedId === field.id ? 'outline outline-blue-500/60' : 'hover:outline hover:outline-blue-500/60'} ${adding ? 'pointer-events-none' : ''}`}
+          style={props.style} onFocus={() => onSelect(field.id)} onClick={() => onSelect(field.id)}>
+          <svg aria-hidden="true" viewBox="0 0 12 12" className="size-full" fill="none"
+            stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <path d={checkMarkPath} />
+          </svg>
+        </button> : <textarea {...props} className={`${props.className} overflow-hidden [overflow-wrap:anywhere]`}
           style={{ ...props.style, padding: `${100 / width}cqw ${200 / width}cqw`, lineHeight: 1.22 }}
-          value={field.value} onChange={edit} autoFocus />
+          value={field.value} onChange={edit} autoFocus />}
         {(['move', 'resize'] as const).map(action => {
           const resizing = action === 'resize'
           const anchorX = resizing ? x + w : x
@@ -98,8 +105,8 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, s
               moveField(field, left, top)
               return
             }
-            const nextWidth = Math.min(width - x, Math.max(24, left - x))
-            const nextHeight = Math.min(height - y, Math.max(12, top - y))
+            const nextWidth = Math.min(width - x, Math.max(field.checkMark ? 5 : 24, left - x))
+            const nextHeight = Math.min(height - y, Math.max(field.checkMark ? 5 : 12, top - y))
             if (nextWidth !== w || nextHeight !== h) onMove(field.id, [x, y, nextWidth, nextHeight])
           }
           return <button key={action} type="button" disabled={busy || adding}
@@ -141,7 +148,7 @@ function App() {
   const [status, setStatus] = useState('รองรับข้อความภาษาไทยและอังกฤษ')
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<'text' | 'check' | null>(null)
   const [added, setAdded] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
   const [latestFontSize, setLatestFontSize] = useState<number | null>(null)
@@ -174,7 +181,7 @@ function App() {
       setFilename(file.name)
       setAdded([])
       setSelected(null)
-      setAdding(false)
+      setAdding(null)
       setDirty(false)
       setStatus(`${loaded.length} หน้า · ${loaded.reduce((total, sheet) => total + sheet.fields.length, 0)} ช่องกรอก`)
       if (previous) void previous.destroy()
@@ -210,20 +217,22 @@ function App() {
 
   function add(index: number, x: number, y: number) {
     const id = crypto.randomUUID()
+    const checkMark = adding === 'check'
     setSheets(current => current.map((sheet, pageIndex) => {
       if (pageIndex !== index) return sheet
-      const left = Math.max(0, Math.min(x, sheet.width - 90))
-      const top = Math.max(0, Math.min(y, sheet.height - 18))
+      const markSize = Math.min(12, sheet.width, sheet.height)
+      const left = Math.max(0, Math.min(checkMark ? x - markSize / 2 : x, sheet.width - (checkMark ? markSize : 90)))
+      const top = Math.max(0, Math.min(checkMark ? y - markSize / 2 : y, sheet.height - (checkMark ? markSize : 18)))
       return {
         ...sheet,
         fields: [...sheet.fields, {
-          id, box: [left, top, Math.min(220, sheet.width - left), 18], type: 'text',
-          label: 'ข้อความที่เพิ่ม', value: '', alignment: 'left', added: true,
+          id, box: [left, top, checkMark ? markSize : Math.min(220, sheet.width - left), checkMark ? markSize : 18], type: 'text',
+          label: checkMark ? 'เครื่องหมายถูกที่เพิ่ม' : 'ข้อความที่เพิ่ม', value: '', alignment: 'left', added: true, checkMark,
         }],
       }
     }))
     setAdded(current => [...current, id])
-    setAdding(false)
+    setAdding(null)
     setDirty(true)
   }
 
@@ -291,7 +300,7 @@ function App() {
         <button className="button" disabled={busy || !sheets.length} onClick={() => void output(true)}>พิมพ์</button>
         <button className="button primary" disabled={busy || !sheets.length} onClick={() => void output(false)}>บันทึก PDF</button>
       </div>
-      {selectedField && selected && <label className="flex items-center gap-2 text-sm">
+      {selectedField && !selectedField.checkMark && selected && <label className="flex items-center gap-2 text-sm">
         ขนาดตัวอักษร
         <select className="button" aria-label="ขนาดตัวอักษร" value={selectedField.fontSize ?? ''}
           disabled={busy} onChange={event => {
@@ -316,10 +325,11 @@ function App() {
           <div className="mt-5">
             <p className="mb-2 text-sm font-bold text-blue-900">เครื่องมือ</p>
             <div className="flex flex-wrap gap-2">
-              <button className={`button ${adding ? 'primary' : ''}`} aria-pressed={adding} disabled={busy} onClick={() => setAdding(!adding)}>＋ เพิ่มข้อความ</button>
-              <button className="button" disabled={busy || !added.length} onClick={undo}>ลบข้อความที่เพิ่มล่าสุด</button>
+              <button className={`button ${adding === 'text' ? 'primary' : ''}`} aria-pressed={adding === 'text'} disabled={busy} onClick={() => setAdding(adding === 'text' ? null : 'text')}>＋ เพิ่มข้อความ</button>
+              <button className={`button ${adding === 'check' ? 'primary' : ''}`} aria-pressed={adding === 'check'} disabled={busy} onClick={() => setAdding(adding === 'check' ? null : 'check')}>✓ เพิ่มเครื่องหมายถูก</button>
+              <button className="button" disabled={busy || !added.length} onClick={undo}>ลบรายการที่เพิ่มล่าสุด</button>
             </div>
-            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเพิ่มข้อความแล้วคลิกบนหน้าเอกสาร ลาก ✥ เพื่อย้าย หรือ ⤡ เพื่อขยายช่องข้อความ กด Enter เพื่อขึ้นบรรทัดใหม่</p>
+            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเครื่องมือแล้วคลิกบนหน้าเอกสาร ลาก ✥ เพื่อย้าย หรือ ⤡ เพื่อขยายช่องข้อความ กด Enter เพื่อขึ้นบรรทัดใหม่</p>
           </div>
         </>}
       </aside>
@@ -328,7 +338,7 @@ function App() {
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
         onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]) }}>
         {sheets.length ? sheets.map((sheet, index) => <Page key={index} sheet={sheet} index={index}
-          busy={busy} adding={adding} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onMove={(id, box) => move(index, id, box)} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
+          busy={busy} adding={adding !== null} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onMove={(id, box) => move(index, id, box)} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
