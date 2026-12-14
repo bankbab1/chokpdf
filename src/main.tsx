@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChangeEvent, MouseEvent } from 'react'
+import type { ChangeEvent, MouseEvent, PointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createPDF, fieldSize, getSheet, loadEditorFonts, loadPDF, startRender } from './pdf'
 import type { Field, Sheet } from './pdf'
 import './style.css'
 
-function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onError }: {
+function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, selectedId, onError }: {
   sheet: Sheet
   index: number
   adding: boolean
@@ -13,9 +13,13 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onError }
   onChange: (field: Field) => void
   onSelect: (id: string) => void
   onAdd: (x: number, y: number) => void
+  onMove: (id: string, box: Field['box']) => void
+  selectedId?: string
   onError: (message: string) => void
 }) {
   const canvas = useRef<HTMLCanvasElement>(null)
+  const section = useRef<HTMLElement>(null)
+  const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
   const page = sheet.page
   const { width, height } = sheet
   useEffect(() => {
@@ -27,13 +31,34 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onError }
     return () => render.cancel()
   }, [page, width, height, onError])
 
-  function addText(event: MouseEvent<HTMLElement>) {
-    if (!adding || busy) return
-    const rect = event.currentTarget.getBoundingClientRect()
-    onAdd((event.clientX - rect.left) * width / rect.width, (event.clientY - rect.top) * height / rect.height)
+  function pagePoint(clientX: number, clientY: number) {
+    const rect = section.current!.getBoundingClientRect()
+    return [(clientX - rect.left) * width / rect.width, (clientY - rect.top) * height / rect.height]
   }
 
-  return <section id={`page-${index + 1}`} aria-label={`หน้า ${index + 1}`}
+  function startMove(event: PointerEvent<HTMLButtonElement>, field: Field) {
+    if (event.button !== 0 || !event.isPrimary) return
+    event.preventDefault()
+    const [x, y] = pagePoint(event.clientX, event.clientY)
+    drag.current = { pointerId: event.pointerId, offsetX: x - field.box[0], offsetY: y - field.box[1] }
+    event.currentTarget.setPointerCapture(event.pointerId)
+    onSelect(field.id)
+  }
+
+  function moveField(field: Field, x: number, y: number) {
+    const [, , w, h] = field.box
+    const left = Math.max(0, Math.min(x, width - w))
+    const top = Math.max(0, Math.min(y, height - h))
+    if (left !== field.box[0] || top !== field.box[1]) onMove(field.id, [left, top, w, h])
+  }
+
+  function addText(event: MouseEvent<HTMLElement>) {
+    if (!adding || busy) return
+    const [x, y] = pagePoint(event.clientX, event.clientY)
+    onAdd(x, y)
+  }
+
+  return <section ref={section} id={`page-${index + 1}`} aria-label={`หน้า ${index + 1}`}
     className={`relative mx-auto mb-6 max-w-[820px] scroll-mt-24 bg-white shadow-lg [container-type:inline-size] ${adding ? 'cursor-crosshair' : ''}`}
     onClick={addText}>
     <canvas ref={canvas} className="block h-auto w-full" style={{ aspectRatio: width / height }} />
@@ -58,9 +83,31 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onError }
         return <input key={field.id} {...props} type={field.type} name={field.name}
           checked={field.checked ?? false} onChange={event => onChange({ ...field, checked: event.currentTarget.checked })} />
       }
-      return field.multiline
-        ? <textarea key={field.id} {...props} value={field.value} onChange={edit} />
-        : <input key={field.id} {...props} type="text" value={field.value} onChange={edit} autoFocus={field.added} />
+      if (field.multiline) return <textarea key={field.id} {...props} value={field.value} onChange={edit} />
+      if (!field.added) return <input key={field.id} {...props} type="text" value={field.value} onChange={edit} />
+      return <div key={field.id} className="group contents">
+        <input {...props} type="text" value={field.value} onChange={edit} autoFocus />
+        <button type="button" disabled={busy || adding} aria-label="ย้ายช่องข้อความ"
+          title="ลากเพื่อย้าย หรือใช้ปุ่มลูกศร"
+          className={`absolute z-[11] grid size-6 touch-none select-none place-items-center rounded border border-blue-700 bg-white text-sm text-blue-800 shadow-sm focus:opacity-100 active:cursor-grabbing disabled:hidden [cursor:grab] ${selectedId === field.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+          style={{ left: `${100 * (x + w) / width}%`, top: `${100 * y / height}%`, translate: y >= 24 ? '-100% -100%' : '-100% 0' }}
+          onPointerDown={event => startMove(event, field)}
+          onPointerMove={event => {
+            const activeDrag = drag.current
+            if (!activeDrag || activeDrag.pointerId !== event.pointerId) return
+            const [left, top] = pagePoint(event.clientX, event.clientY)
+            moveField(field, left - activeDrag.offsetX, top - activeDrag.offsetY)
+          }}
+          onLostPointerCapture={() => { drag.current = null }}
+          onKeyDown={event => {
+            const offsets: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+            const offset = offsets[event.key]
+            if (!offset) return
+            event.preventDefault()
+            const step = event.shiftKey ? 5 : 1
+            moveField(field, x + offset[0] * step, y + offset[1] * step)
+          }}>✥</button>
+      </div>
     })}
   </section>
 }
@@ -159,6 +206,14 @@ function App() {
     setDirty(true)
   }
 
+  function move(index: number, id: string, box: Field['box']) {
+    setDirty(true)
+    setSheets(current => current.map((sheet, pageIndex) => pageIndex === index ? {
+      ...sheet,
+      fields: sheet.fields.map(field => field.id === id ? { ...field, box } : field),
+    } : sheet))
+  }
+
   function undo() {
     const id = added.at(-1)
     setSheets(current => current.map(sheet => ({ ...sheet, fields: sheet.fields.filter(field => field.id !== id) })))
@@ -243,7 +298,7 @@ function App() {
               <button className={`button ${adding ? 'primary' : ''}`} aria-pressed={adding} disabled={busy} onClick={() => setAdding(!adding)}>＋ เพิ่มข้อความ</button>
               <button className="button" disabled={busy || !added.length} onClick={undo}>ลบข้อความที่เพิ่มล่าสุด</button>
             </div>
-            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเพิ่มข้อความแล้วคลิกบนหน้าเอกสาร</p>
+            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเพิ่มข้อความแล้วคลิกบนหน้าเอกสาร ลากที่จับ ✥ เพื่อย้ายช่องที่เพิ่ม</p>
           </div>
         </>}
       </aside>
@@ -252,7 +307,7 @@ function App() {
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
         onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]) }}>
         {sheets.length ? sheets.map((sheet, index) => <Page key={index} sheet={sheet} index={index}
-          busy={busy} adding={adding} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onError={setStatus} />) :
+          busy={busy} adding={adding} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onMove={(id, box) => move(index, id, box)} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
