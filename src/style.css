@@ -1,0 +1,11 @@
+@import 'tailwindcss';
+@import '@fontsource/noto-sans-thai/thai-400.css';
+@import '@fontsource/noto-sans/latin-400.css';
+@theme { --font-sans: "Noto Sans Thai", "Noto Sans", system-ui, sans-serif; }
+@layer components {
+  .button { @apply inline-flex cursor-pointer items-center whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 hover:bg-slate-100 disabled:cursor-default disabled:opacity-45; }
+  .primary { @apply border-blue-700 bg-blue-700 text-white hover:bg-blue-800; }
+  .field { @apply absolute m-0 min-h-0 min-w-0 resize-none rounded-xs border border-blue-600/30 bg-blue-100/40 px-px leading-none text-slate-900 focus:z-10 focus:bg-white focus:outline-2 focus:outline-blue-700; }
+  .field[type=checkbox], .field[type=radio] { @apply grid cursor-pointer appearance-none place-items-center; }
+  .field:checked::after { content: '✓'; font-weight: bold; }
+}
