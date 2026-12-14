@@ -1,3 +1,4 @@
+import { createProject, projectExtension, readProject } from './project'
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, MouseEvent, PointerEvent } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -189,6 +190,7 @@ function Page({ sheet, index, adding, covering, busy, onChange, onSelect, onAdd,
 
 function App() {
   const input = useRef<HTMLInputElement>(null)
+  const source = useRef<ArrayBuffer | null>(null)
   const active = useRef<ReturnType<typeof loadPDF> | null>(null)
   const [sheets, setSheets] = useState<Sheet[]>([])
   const [filename, setFilename] = useState('')
@@ -216,25 +218,34 @@ function App() {
     setStatus('กำลังเปิดเอกสาร…')
     try {
       await loadEditorFonts()
-      next = loadPDF(await file.arrayBuffer())
+      const bytes = await file.arrayBuffer()
+      const restored = file.name.toLowerCase().endsWith(projectExtension) ? readProject(bytes) : null
+      const original = restored?.pdf ?? bytes
+      next = loadPDF(original.slice(0))
       const pdf = await next.promise
       const permissions = await pdf.getPermissions()
       if (permissions && !permissions.includes(4) && !permissions.includes(2048)) throw new Error('ไฟล์นี้ปิดสิทธิ์การพิมพ์')
       const loaded: Sheet[] = []
       for (let page = 1; page <= pdf.numPages; page++) loaded.push(await getSheet(await pdf.getPage(page)))
+      if (restored) {
+        if (restored.project.pages.length !== loaded.length) throw new Error('จำนวนหน้าในไฟล์งานไม่ตรงกับ PDF')
+        loaded.forEach((sheet, index) => { sheet.fields = restored.project.pages[index] })
+      }
       const previous = active.current
+      source.current = original
       active.current = next
       setSheets(loaded)
-      setFilename(file.name)
-      setAdded([])
+      setFilename(restored?.project.filename ?? file.name)
+      setAdded(restored?.project.added ?? [])
+      if (restored) setLatestFontSize(restored.project.latestFontSize)
       setSelected(null)
       setAdding(null)
       setDirty(false)
-      setStatus(`${loaded.length} หน้า · ${loaded.reduce((total, sheet) => total + sheet.fields.length, 0)} ช่องกรอก`)
+      setStatus(`${restored ? 'เปิดงานเดิมแล้ว · ' : ''}${loaded.length} หน้า · ${loaded.reduce((total, sheet) => total + sheet.fields.length, 0)} ช่องกรอก`)
       if (previous) void previous.destroy()
     } catch (error) {
       if (next) void next.destroy().catch(() => {})
-      setStatus(`เปิด PDF ไม่สำเร็จ: ${(error as Error).message}`)
+      setStatus(`เปิดไฟล์ไม่สำเร็จ: ${(error as Error).message}`)
     } finally {
       setBusy(false)
     }
@@ -301,6 +312,25 @@ function App() {
     setDirty(true)
   }
 
+  function saveProject() {
+    if (!source.current || busy || !sheets.length) return
+    try {
+      const blob = createProject(source.current, {
+        filename, pages: sheets.map(sheet => sheet.fields), added, latestFontSize,
+      })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename.replace(/\.pdf$/i, '') + projectExtension
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      setDirty(false)
+      setStatus('บันทึกงานแล้ว เปิดไฟล์ .pdfdesk เพื่อแก้ต่อได้')
+    } catch (error) {
+      setStatus(`บันทึกงานไม่สำเร็จ: ${(error as Error).message}`)
+    }
+  }
+
   async function output(print: boolean) {
     const preview = print ? window.open('', '_blank') : null
     if (print && !preview) {
@@ -323,8 +353,7 @@ function App() {
         link.href = url
         link.download = filename.replace(/\.pdf$/i, '') + '-filled.pdf'
         link.click()
-        setDirty(false)
-        setStatus('สร้าง PDF ฉบับกรอกแล้ว')
+        setStatus('ส่งออก PDF แล้ว · ใช้บันทึกงานหากต้องการกลับมาแก้ต่อ')
       } else {
         setStatus('หน้าพิมพ์ถูกปิด')
       }
@@ -341,14 +370,15 @@ function App() {
     <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 sm:px-6">
       <div className="flex items-center gap-2 font-bold"><span className="hidden rounded-lg bg-blue-100 px-2 py-1 text-xs text-blue-800 sm:block">PDF</span>PDF Desk</div>
       <div className="flex flex-wrap gap-2">
-        <input ref={input} type="file" accept="application/pdf,.pdf" hidden onChange={event => {
+        <input ref={input} type="file" accept="application/pdf,.pdf,.pdfdesk" hidden onChange={event => {
           const file = event.currentTarget.files?.[0]
           event.currentTarget.value = ''
           void open(file)
         }} />
-        <button className="button" disabled={busy} onClick={() => input.current?.click()}>เปิด PDF</button>
+        <button className="button" disabled={busy} onClick={() => input.current?.click()}>เปิด PDF / ไฟล์งาน</button>
         <button className="button" disabled={busy || !sheets.length} onClick={() => void output(true)}>พิมพ์</button>
-        <button className="button primary" disabled={busy || !sheets.length} onClick={() => void output(false)}>บันทึก PDF</button>
+        <button className="button" disabled={busy || !sheets.length} onClick={() => void output(false)}>ส่งออก PDF</button>
+        <button className="button primary" disabled={busy || !sheets.length} onClick={saveProject}>บันทึกงาน</button>
       </div>
       {selectedField && !selectedField.checkMark && !selectedField.cover && selected && <label className="flex items-center gap-2 text-sm">
         ขนาดตัวอักษร
@@ -393,8 +423,8 @@ function App() {
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
-            <p className="my-3">ลาก PDF มาวางที่นี่ หรือเลือกไฟล์จากเครื่อง</p>
-            <button className="button primary" disabled={busy} onClick={() => input.current?.click()}>เลือกไฟล์ PDF</button>
+            <p className="my-3">ลาก PDF หรือไฟล์งาน .pdfdesk มาวางที่นี่</p>
+            <button className="button primary" disabled={busy} onClick={() => input.current?.click()}>เลือก PDF / ไฟล์งาน</button>
             <p className="mt-5 text-sm text-slate-600">ไฟล์และข้อความประมวลผลในเบราว์เซอร์ของคุณ</p>
           </div>}
       </section>
