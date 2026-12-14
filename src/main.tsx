@@ -5,7 +5,7 @@ import { checkMarkPath, createPDF, fieldSize, getSheet, loadEditorFonts, loadPDF
 import type { Field, Sheet } from './pdf'
 import './style.css'
 
-function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, selectedId, onError }: {
+function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, onDelete, selectedId, onError }: {
   sheet: Sheet
   index: number
   adding: boolean
@@ -14,6 +14,7 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, s
   onSelect: (id: string) => void
   onAdd: (x: number, y: number) => void
   onMove: (id: string, box: Field['box']) => void
+  onDelete: (id: string) => void
   selectedId?: string
   onError: (message: string) => void
 }) {
@@ -96,6 +97,21 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, s
         </button> : <textarea {...props} className={`${props.className} overflow-hidden [overflow-wrap:anywhere]`}
           style={{ ...props.style, padding: `${100 / width}cqw ${200 / width}cqw`, lineHeight: 1.22 }}
           value={field.value} onChange={edit} autoFocus />}
+        {selectedId === field.id && !adding && <button type="button" disabled={busy}
+          aria-label={field.checkMark ? 'ลบเครื่องหมายถูกนี้' : 'ลบช่องข้อความนี้'}
+          title={field.checkMark ? 'ลบเครื่องหมายถูกนี้' : 'ลบช่องข้อความนี้'}
+          className="absolute z-[12] grid size-6 cursor-pointer place-items-center rounded border border-red-300 bg-white text-red-700 shadow-sm hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-700 disabled:opacity-50"
+          style={{
+            left: `${100 * (x + w) / width}%`,
+            top: `${100 * y / height}%`,
+            translate: y >= 24 ? 'calc(-200% - 4px) -100%' : 'calc(-200% - 4px) 0',
+          }}
+          onClick={() => onDelete(field.id)}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none"
+            stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M4 7h16m-10-3h4m4 3-1 13H7L6 7m4 4v5m4-5v5" />
+          </svg>
+        </button>}
         {(['move', 'resize'] as const).map(action => {
           const resizing = action === 'resize'
           const anchorX = resizing ? x + w : x
@@ -244,10 +260,13 @@ function App() {
     } : sheet))
   }
 
-  function undo() {
-    const id = added.at(-1)
-    setSheets(current => current.map(sheet => ({ ...sheet, fields: sheet.fields.filter(field => field.id !== id) })))
-    setAdded(current => current.slice(0, -1))
+  function deleteAdded(id: string) {
+    setSheets(current => current.map(sheet => ({
+      ...sheet,
+      fields: sheet.fields.filter(field => !field.added || field.id !== id),
+    })))
+    setAdded(current => current.filter(addedId => addedId !== id))
+    setSelected(current => current?.id === id ? null : current)
     setDirty(true)
   }
 
@@ -327,7 +346,7 @@ function App() {
             <div className="flex flex-wrap gap-2">
               <button className={`button ${adding === 'text' ? 'primary' : ''}`} aria-pressed={adding === 'text'} disabled={busy} onClick={() => setAdding(adding === 'text' ? null : 'text')}>＋ เพิ่มข้อความ</button>
               <button className={`button ${adding === 'check' ? 'primary' : ''}`} aria-pressed={adding === 'check'} disabled={busy} onClick={() => setAdding(adding === 'check' ? null : 'check')}>✓ เพิ่มเครื่องหมายถูก</button>
-              <button className="button" disabled={busy || !added.length} onClick={undo}>ลบรายการที่เพิ่มล่าสุด</button>
+              <button className="button" disabled={busy || !added.length} onClick={() => { const id = added.at(-1); if (id) deleteAdded(id) }}>ลบรายการที่เพิ่มล่าสุด</button>
             </div>
             <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเครื่องมือแล้วคลิกบนหน้าเอกสาร ลาก ✥ เพื่อย้าย หรือ ⤡ เพื่อขยายช่องข้อความ กด Enter เพื่อขึ้นบรรทัดใหม่</p>
           </div>
@@ -338,7 +357,7 @@ function App() {
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
         onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]) }}>
         {sheets.length ? sheets.map((sheet, index) => <Page key={index} sheet={sheet} index={index}
-          busy={busy} adding={adding !== null} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onMove={(id, box) => move(index, id, box)} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
+          busy={busy} adding={adding !== null} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onMove={(id, box) => move(index, id, box)} onDelete={deleteAdded} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
