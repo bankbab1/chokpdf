@@ -119,7 +119,7 @@ export function loadEditorFonts() {
 export function fieldSize(field: Field) {
   const [, , width, height] = field.box
   const size = field.fontSize ?? Math.max(5, Math.min(12, height * 0.7))
-  if (field.fontSize || field.type !== 'text' || field.multiline || !field.value) return size
+  if (field.fontSize || field.type !== 'text' || field.added || field.multiline || !field.value) return size
   measureContext ??= document.createElement('canvas').getContext('2d')
   if (!measureContext) return size
   const available = Math.max(1, width - 4)
@@ -142,7 +142,29 @@ function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   ctx.textBaseline = 'middle'
   ctx.font = fontStyle(size)
   const lines: string[] = []
-  if (multiline) {
+  if (field.added) {
+    const words = new Intl.Segmenter('th', { granularity: 'word' })
+    const graphemes = new Intl.Segmenter('th', { granularity: 'grapheme' })
+    const available = Math.max(1, w - 4)
+    for (const paragraph of value.split('\n')) {
+      let line = ''
+      for (const { segment } of words.segment(paragraph)) {
+        if (line && ctx.measureText(line + segment).width > available) {
+          lines.push(line.trimEnd())
+          line = ''
+        }
+        if (!line && !segment.trim()) continue
+        for (const character of graphemes.segment(segment)) {
+          if (line && ctx.measureText(line + character.segment).width > available) {
+            lines.push(line.trimEnd())
+            line = ''
+          }
+          line += character.segment
+        }
+      }
+      lines.push(line.trimEnd())
+    }
+  } else if (multiline) {
     const graphemes = new Intl.Segmenter('th', { granularity: 'grapheme' })
     for (const paragraph of value.split('\n')) {
       let line = ''
@@ -158,7 +180,7 @@ function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   } else {
     lines.push(value)
   }
-  const step = multiline ? Math.min(size * 1.22, h / lines.length) : h
+  const step = field.added ? size * 1.22 : multiline ? Math.min(size * 1.22, h / lines.length) : h
   const drawnSize = multiline ? Math.min(size, step * 0.82) : size
   ctx.font = fontStyle(drawnSize)
   const align = type === 'text' ? alignment : 'center'
@@ -166,7 +188,7 @@ function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
     const measured = ctx.measureText(line).width
     const width = Math.min(measured, Math.max(1, w - 4))
     const left = align === 'center' ? x + (w - width) / 2 : align === 'right' ? x + w - width - 2 : x + 2
-    const middle = y + step * (index + 0.5)
+    const middle = y + (field.added ? 1 : 0) + step * (index + 0.5)
     ctx.fillText(line, left, middle)
     return { line, left, middle, size: drawnSize, width }
   })

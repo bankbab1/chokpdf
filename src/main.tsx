@@ -36,11 +36,11 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, s
     return [(clientX - rect.left) * width / rect.width, (clientY - rect.top) * height / rect.height]
   }
 
-  function startMove(event: PointerEvent<HTMLButtonElement>, field: Field) {
+  function startDrag(event: PointerEvent<HTMLButtonElement>, field: Field, anchorX: number, anchorY: number) {
     if (event.button !== 0 || !event.isPrimary) return
     event.preventDefault()
     const [x, y] = pagePoint(event.clientX, event.clientY)
-    drag.current = { pointerId: event.pointerId, offsetX: x - field.box[0], offsetY: y - field.box[1] }
+    drag.current = { pointerId: event.pointerId, offsetX: x - anchorX, offsetY: y - anchorY }
     event.currentTarget.setPointerCapture(event.pointerId)
     onSelect(field.id)
   }
@@ -83,30 +83,51 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, s
         return <input key={field.id} {...props} type={field.type} name={field.name}
           checked={field.checked ?? false} onChange={event => onChange({ ...field, checked: event.currentTarget.checked })} />
       }
-      if (field.multiline) return <textarea key={field.id} {...props} value={field.value} onChange={edit} />
+      if (!field.added && field.multiline) return <textarea key={field.id} {...props} value={field.value} onChange={edit} />
       if (!field.added) return <input key={field.id} {...props} type="text" value={field.value} onChange={edit} />
       return <div key={field.id} className="group contents">
-        <input {...props} type="text" value={field.value} onChange={edit} autoFocus />
-        <button type="button" disabled={busy || adding} aria-label="ย้ายช่องข้อความ"
-          title="ลากเพื่อย้าย หรือใช้ปุ่มลูกศร"
-          className={`absolute z-[11] grid size-6 touch-none select-none place-items-center rounded border border-blue-700 bg-white text-sm text-blue-800 shadow-sm focus:opacity-100 active:cursor-grabbing disabled:hidden [cursor:grab] ${selectedId === field.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
-          style={{ left: `${100 * (x + w) / width}%`, top: `${100 * y / height}%`, translate: y >= 24 ? '-100% -100%' : '-100% 0' }}
-          onPointerDown={event => startMove(event, field)}
-          onPointerMove={event => {
-            const activeDrag = drag.current
-            if (!activeDrag || activeDrag.pointerId !== event.pointerId) return
-            const [left, top] = pagePoint(event.clientX, event.clientY)
-            moveField(field, left - activeDrag.offsetX, top - activeDrag.offsetY)
-          }}
-          onLostPointerCapture={() => { drag.current = null }}
-          onKeyDown={event => {
-            const offsets: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
-            const offset = offsets[event.key]
-            if (!offset) return
-            event.preventDefault()
-            const step = event.shiftKey ? 5 : 1
-            moveField(field, x + offset[0] * step, y + offset[1] * step)
-          }}>✥</button>
+        <textarea {...props} className={`${props.className} overflow-hidden [overflow-wrap:anywhere]`}
+          style={{ ...props.style, padding: `${100 / width}cqw ${200 / width}cqw`, lineHeight: 1.22 }}
+          value={field.value} onChange={edit} autoFocus />
+        {(['move', 'resize'] as const).map(action => {
+          const resizing = action === 'resize'
+          const anchorX = resizing ? x + w : x
+          const anchorY = resizing ? y + h : y
+          const adjust = (left: number, top: number) => {
+            if (!resizing) {
+              moveField(field, left, top)
+              return
+            }
+            const nextWidth = Math.min(width - x, Math.max(24, left - x))
+            const nextHeight = Math.min(height - y, Math.max(12, top - y))
+            if (nextWidth !== w || nextHeight !== h) onMove(field.id, [x, y, nextWidth, nextHeight])
+          }
+          return <button key={action} type="button" disabled={busy || adding}
+            aria-label={resizing ? 'ปรับขนาดช่องข้อความ' : 'ย้ายช่องข้อความ'}
+            title={resizing ? 'ลากเพื่อปรับความกว้างและความสูง' : 'ลากเพื่อย้าย หรือใช้ปุ่มลูกศร'}
+            className={`absolute z-[11] grid size-6 touch-none select-none place-items-center rounded border border-blue-700 bg-white text-sm text-blue-800 shadow-sm focus:opacity-100 disabled:hidden ${resizing ? 'cursor-nwse-resize' : 'cursor-grab active:cursor-grabbing'} ${selectedId === field.id ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`}
+            style={{
+              left: `${100 * (x + w) / width}%`,
+              top: `${100 * (resizing ? y + h : y) / height}%`,
+              translate: resizing ? '-50% -50%' : y >= 24 ? '-100% -100%' : '-100% 0',
+            }}
+            onPointerDown={event => startDrag(event, field, anchorX, anchorY)}
+            onPointerMove={event => {
+              const activeDrag = drag.current
+              if (!activeDrag || activeDrag.pointerId !== event.pointerId) return
+              const [left, top] = pagePoint(event.clientX, event.clientY)
+              adjust(left - activeDrag.offsetX, top - activeDrag.offsetY)
+            }}
+            onLostPointerCapture={() => { drag.current = null }}
+            onKeyDown={event => {
+              const offsets: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }
+              const offset = offsets[event.key]
+              if (!offset) return
+              event.preventDefault()
+              const step = event.shiftKey ? 5 : 1
+              adjust(anchorX + offset[0] * step, anchorY + offset[1] * step)
+            }}>{resizing ? '⤡' : '✥'}</button>
+        })}
       </div>
     })}
   </section>
@@ -298,7 +319,7 @@ function App() {
               <button className={`button ${adding ? 'primary' : ''}`} aria-pressed={adding} disabled={busy} onClick={() => setAdding(!adding)}>＋ เพิ่มข้อความ</button>
               <button className="button" disabled={busy || !added.length} onClick={undo}>ลบข้อความที่เพิ่มล่าสุด</button>
             </div>
-            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเพิ่มข้อความแล้วคลิกบนหน้าเอกสาร ลากที่จับ ✥ เพื่อย้ายช่องที่เพิ่ม</p>
+            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเพิ่มข้อความแล้วคลิกบนหน้าเอกสาร ลาก ✥ เพื่อย้าย หรือ ⤡ เพื่อขยายช่องข้อความ กด Enter เพื่อขึ้นบรรทัดใหม่</p>
           </div>
         </>}
       </aside>
