@@ -21,7 +21,7 @@ export interface Field {
   value: string
   checked?: boolean
   added?: boolean
-  fontSize?: number
+  fontSize?: number | null
 }
 
 export interface Sheet {

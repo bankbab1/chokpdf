@@ -76,6 +76,7 @@ function App() {
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
+  const [latestFontSize, setLatestFontSize] = useState<number | null>(null)
   const [selected, setSelected] = useState<{ index: number; id: string } | null>(null)
   const selectedField = selected && sheets[selected.index]?.fields.find(field => field.id === selected.id)
 
@@ -115,6 +116,16 @@ function App() {
     } finally {
       setBusy(false)
     }
+  }
+
+  function selectField(index: number, id: string) {
+    setSelected({ index, id })
+    setSheets(current => current.map((sheet, pageIndex) => pageIndex === index ? {
+      ...sheet,
+      fields: sheet.fields.map(field => field.id === id && field.fontSize === undefined
+        ? { ...field, fontSize: latestFontSize }
+        : field),
+    } : sheet))
   }
 
   function update(index: number, field: Field) {
@@ -207,9 +218,11 @@ function App() {
       {selectedField && selected && <label className="flex items-center gap-2 text-sm">
         ขนาดตัวอักษร
         <select className="button" aria-label="ขนาดตัวอักษร" value={selectedField.fontSize ?? ''}
-          disabled={busy} onChange={event => update(selected.index, {
-            ...selectedField, fontSize: event.currentTarget.value ? Number(event.currentTarget.value) : undefined,
-          })}>
+          disabled={busy} onChange={event => {
+            const fontSize = event.currentTarget.value ? Number(event.currentTarget.value) : null
+            setLatestFontSize(fontSize)
+            update(selected.index, { ...selectedField, fontSize })
+          }}>
           <option value="">พอดีช่องอัตโนมัติ</option>
           {[4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16].map(size => <option key={size} value={size}>{size} pt</option>)}
         </select>
@@ -239,7 +252,7 @@ function App() {
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
         onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]) }}>
         {sheets.length ? sheets.map((sheet, index) => <Page key={index} sheet={sheet} index={index}
-          busy={busy} adding={adding} onChange={field => update(index, field)} onSelect={id => setSelected({ index, id })} onAdd={(x, y) => add(index, x, y)} onError={setStatus} />) :
+          busy={busy} adding={adding} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onError={setStatus} />) :
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
