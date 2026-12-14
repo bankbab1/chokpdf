@@ -21,6 +21,7 @@ export interface Field {
   value: string
   checked?: boolean
   added?: boolean
+  fontSize?: number
 }
 
 export interface Sheet {
@@ -105,13 +106,33 @@ export function startRender(page: PDFPageProxy, canvas: HTMLCanvasElement, scale
   })
 }
 
-export const fieldSize = (height: number) => Math.max(5, Math.min(12, height * 0.7))
+const fontStyle = (points: number) => `${points}px "Noto Sans Thai", "Noto Sans", sans-serif`
+let measureContext: CanvasRenderingContext2D | null = null
+
+export function loadEditorFonts() {
+  return Promise.all([
+    document.fonts.load('12px "Noto Sans Thai"', 'ภาษาไทย'),
+    document.fonts.load('12px "Noto Sans"', 'English'),
+  ])
+}
+
+export function fieldSize(field: Field) {
+  const [, , width, height] = field.box
+  const size = field.fontSize ?? Math.max(5, Math.min(12, height * 0.7))
+  if (field.fontSize || field.type !== 'text' || field.multiline || !field.value) return size
+  measureContext ??= document.createElement('canvas').getContext('2d')
+  if (!measureContext) return size
+  const available = Math.max(1, width - 4)
+  measureContext.font = fontStyle(size)
+  const measured = measureContext.measureText(field.value).width
+  return measured > available ? size * available / measured : size
+}
 
 function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   const { box: [x, y, w, h], type, multiline, alignment } = field
   const value = type === 'text' ? field.value : field.checked ? '✓' : ''
   if (!value) return []
-  const size = fieldSize(h)
+  const size = fieldSize(field)
   ctx.save()
   ctx.scale(scale, scale)
   ctx.beginPath()
@@ -119,7 +140,6 @@ function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   ctx.clip()
   ctx.fillStyle = '#101c32'
   ctx.textBaseline = 'middle'
-  const fontStyle = (points: number) => `${points}px "Noto Sans Thai", "Noto Sans", sans-serif`
   ctx.font = fontStyle(size)
   const lines: string[] = []
   if (multiline) {
@@ -143,10 +163,11 @@ function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   ctx.font = fontStyle(drawnSize)
   const align = type === 'text' ? alignment : 'center'
   const text = lines.map((line, index) => {
-    const width = Math.min(ctx.measureText(line).width, Math.max(1, w - 4))
+    const measured = ctx.measureText(line).width
+    const width = Math.min(measured, Math.max(1, w - 4))
     const left = align === 'center' ? x + (w - width) / 2 : align === 'right' ? x + w - width - 2 : x + 2
     const middle = y + step * (index + 0.5)
-    ctx.fillText(line, left, middle, Math.max(1, w - 4))
+    ctx.fillText(line, left, middle)
     return { line, left, middle, size: drawnSize, width }
   })
   ctx.restore()
@@ -154,10 +175,7 @@ function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
 }
 
 export async function createPDF(sheets: Sheet[]) {
-  await Promise.all([
-    document.fonts.load('12px "Noto Sans Thai"', 'ภาษาไทย'),
-    document.fonts.load('12px "Noto Sans"', 'English'),
-  ])
+  await loadEditorFonts()
   const pdf = await PDFDocument.create()
   pdf.registerFontkit(fontkit)
   const fonts = await Promise.all([latinFont, thaiFont].map(async url => {

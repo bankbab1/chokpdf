@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChangeEvent, MouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { createPDF, fieldSize, getSheet, loadPDF, startRender } from './pdf'
+import { createPDF, fieldSize, getSheet, loadEditorFonts, loadPDF, startRender } from './pdf'
 import type { Field, Sheet } from './pdf'
 import './style.css'
 
-function Page({ sheet, index, adding, busy, onChange, onAdd, onError }: {
+function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onError }: {
   sheet: Sheet
   index: number
   adding: boolean
   busy: boolean
   onChange: (field: Field) => void
+  onSelect: (id: string) => void
   onAdd: (x: number, y: number) => void
   onError: (message: string) => void
 }) {
@@ -44,12 +45,13 @@ function Page({ sheet, index, adding, busy, onChange, onAdd, onError }: {
         style: {
           left: `${100 * x / width}%`, top: `${100 * y / height}%`,
           width: `${100 * w / width}%`, height: `${100 * h / height}%`,
-          fontSize: `${100 * fieldSize(h) / width}cqw`, textAlign: field.alignment,
+          fontSize: `${100 * fieldSize(field) / width}cqw`, textAlign: field.alignment,
         },
         disabled: busy,
         autoComplete: 'off',
         maxLength: field.maxLen,
         spellCheck: false,
+        onFocus: () => { if (field.type === 'text') onSelect(field.id) },
       }
       const edit = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange({ ...field, value: event.currentTarget.value })
       if (field.type !== 'text') {
@@ -74,6 +76,8 @@ function App() {
   const [adding, setAdding] = useState(false)
   const [added, setAdded] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
+  const [selected, setSelected] = useState<{ index: number; id: string } | null>(null)
+  const selectedField = selected && sheets[selected.index]?.fields.find(field => field.id === selected.id)
 
   useEffect(() => {
     if (!dirty) return
@@ -88,6 +92,7 @@ function App() {
     setBusy(true)
     setStatus('กำลังเปิดเอกสาร…')
     try {
+      await loadEditorFonts()
       next = loadPDF(await file.arrayBuffer())
       const pdf = await next.promise
       const permissions = await pdf.getPermissions()
@@ -99,6 +104,7 @@ function App() {
       setSheets(loaded)
       setFilename(file.name)
       setAdded([])
+      setSelected(null)
       setAdding(false)
       setDirty(false)
       setStatus(`${loaded.length} หน้า · ${loaded.reduce((total, sheet) => total + sheet.fields.length, 0)} ช่องกรอก`)
@@ -198,6 +204,16 @@ function App() {
         <button className="button" disabled={busy || !sheets.length} onClick={() => void output(true)}>พิมพ์</button>
         <button className="button primary" disabled={busy || !sheets.length} onClick={() => void output(false)}>บันทึก PDF</button>
       </div>
+      {selectedField && selected && <label className="flex items-center gap-2 text-sm">
+        ขนาดตัวอักษร
+        <select className="button" aria-label="ขนาดตัวอักษร" value={selectedField.fontSize ?? ''}
+          disabled={busy} onChange={event => update(selected.index, {
+            ...selectedField, fontSize: event.currentTarget.value ? Number(event.currentTarget.value) : undefined,
+          })}>
+          <option value="">พอดีช่องอัตโนมัติ</option>
+          {[4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 16].map(size => <option key={size} value={size}>{size} pt</option>)}
+        </select>
+      </label>}
     </header>
     <main className="min-h-[calc(100vh-4rem)] md:grid md:grid-cols-[250px_minmax(0,1fr)]">
       <aside className="border-r border-slate-200 bg-slate-50 p-3 md:p-6">
@@ -223,7 +239,7 @@ function App() {
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
         onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]) }}>
         {sheets.length ? sheets.map((sheet, index) => <Page key={index} sheet={sheet} index={index}
-          busy={busy} adding={adding} onChange={field => update(index, field)} onAdd={(x, y) => add(index, x, y)} onError={setStatus} />) :
+          busy={busy} adding={adding} onChange={field => update(index, field)} onSelect={id => setSelected({ index, id })} onAdd={(x, y) => add(index, x, y)} onError={setStatus} />) :
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
