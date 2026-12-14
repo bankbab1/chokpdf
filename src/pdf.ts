@@ -22,6 +22,7 @@ export interface Field {
   checked?: boolean
   added?: boolean
   checkMark?: boolean
+  cover?: boolean
   fontSize?: number | null
 }
 
@@ -133,6 +134,11 @@ export const checkMarkPath = 'M 2 6.5 L 4.5 9 L 10 3'
 
 function paint(ctx: CanvasRenderingContext2D, field: Field, scale: number) {
   const { box: [x, y, w, h], type, multiline, alignment } = field
+  if (field.cover) {
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(x * scale, y * scale, w * scale, h * scale)
+    return []
+  }
   if (field.checkMark) {
     const size = Math.min(w, h)
     ctx.save()

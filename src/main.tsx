@@ -5,14 +5,15 @@ import { checkMarkPath, createPDF, fieldSize, getSheet, loadEditorFonts, loadPDF
 import type { Field, Sheet } from './pdf'
 import './style.css'
 
-function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, onDelete, selectedId, onError }: {
+function Page({ sheet, index, adding, covering, busy, onChange, onSelect, onAdd, onMove, onDelete, selectedId, onError }: {
   sheet: Sheet
   index: number
   adding: boolean
+  covering: boolean
   busy: boolean
   onChange: (field: Field) => void
   onSelect: (id: string) => void
-  onAdd: (x: number, y: number) => void
+  onAdd: (x: number, y: number, mask?: Field['box']) => void
   onMove: (id: string, box: Field['box']) => void
   onDelete: (id: string) => void
   selectedId?: string
@@ -21,6 +22,8 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, o
   const canvas = useRef<HTMLCanvasElement>(null)
   const section = useRef<HTMLElement>(null)
   const drag = useRef<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
+  const coverStart = useRef<[number, number] | null>(null)
+  const [coverPreview, setCoverPreview] = useState<Field['box'] | null>(null)
   const page = sheet.page
   const { width, height } = sheet
   useEffect(() => {
@@ -54,15 +57,43 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, o
   }
 
   function addText(event: MouseEvent<HTMLElement>) {
-    if (!adding || busy) return
+    if (!adding || covering || busy) return
     const [x, y] = pagePoint(event.clientX, event.clientY)
     onAdd(x, y)
   }
 
+  function coverBox(event: PointerEvent<HTMLElement>): Field['box'] {
+    const [startX, startY] = coverStart.current!
+    const [rawX, rawY] = pagePoint(event.clientX, event.clientY)
+    const x = Math.max(0, Math.min(width, rawX))
+    const y = Math.max(0, Math.min(height, rawY))
+    return [Math.min(startX, x), Math.min(startY, y), Math.abs(x - startX), Math.abs(y - startY)]
+  }
+
   return <section ref={section} id={`page-${index + 1}`} aria-label={`หน้า ${index + 1}`}
-    className={`relative mx-auto mb-6 max-w-[820px] scroll-mt-24 bg-white shadow-lg [container-type:inline-size] ${adding ? 'cursor-crosshair' : ''}`}
-    onClick={addText}>
+    className={`relative mx-auto mb-6 max-w-[820px] scroll-mt-24 bg-white shadow-lg [container-type:inline-size] ${adding ? 'cursor-crosshair' : ''} ${covering ? 'touch-none select-none' : ''}`}
+    onClick={addText}
+    onPointerDown={event => {
+      if (!covering || busy || event.button !== 0 || !event.isPrimary) return
+      const [x, y] = pagePoint(event.clientX, event.clientY)
+      coverStart.current = [Math.max(0, Math.min(width, x)), Math.max(0, Math.min(height, y))]
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }}
+    onPointerMove={event => {
+      if (event.isPrimary && coverStart.current) setCoverPreview(coverBox(event))
+    }}
+    onPointerUp={event => {
+      if (!event.isPrimary || !coverStart.current) return
+      const box = coverBox(event)
+      coverStart.current = null
+      setCoverPreview(null)
+      if (box[2] >= 2 && box[3] >= 2) onAdd(box[0], box[1], box)
+    }}
+    onLostPointerCapture={() => { coverStart.current = null; setCoverPreview(null) }}>
     <canvas ref={canvas} className="block h-auto w-full" style={{ aspectRatio: width / height }} />
+    {coverPreview && <div aria-hidden="true" className="pointer-events-none absolute z-20 border border-dashed border-blue-600 bg-white/75"
+      style={{ left: `${100 * coverPreview[0] / width}%`, top: `${100 * coverPreview[1] / height}%`,
+        width: `${100 * coverPreview[2] / width}%`, height: `${100 * coverPreview[3] / height}%` }} />}
     {sheet.fields.map(field => {
       const [x, y, w, h] = field.box
       const props = {
@@ -87,19 +118,19 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, o
       if (!field.added && field.multiline) return <textarea key={field.id} {...props} value={field.value} onChange={edit} />
       if (!field.added) return <input key={field.id} {...props} type="text" value={field.value} onChange={edit} />
       return <div key={field.id} className="group contents">
-        {field.checkMark ? <button type="button" autoFocus disabled={busy} aria-label={field.label}
-          className={`absolute grid place-items-center text-[#101c32] focus-visible:outline-2 focus-visible:outline-blue-700 ${selectedId === field.id ? 'outline outline-blue-500/60' : 'hover:outline hover:outline-blue-500/60'} ${adding ? 'pointer-events-none' : ''}`}
+        {field.checkMark || field.cover ? <button type="button" autoFocus disabled={busy} aria-label={field.label}
+          className={`absolute grid place-items-center text-[#101c32] ${field.cover ? 'bg-white' : ''} focus-visible:outline-2 focus-visible:outline-blue-700 ${selectedId === field.id ? 'outline outline-blue-500/60' : 'hover:outline hover:outline-blue-500/60'} ${adding ? 'pointer-events-none' : ''}`}
           style={props.style} onFocus={() => onSelect(field.id)} onClick={() => onSelect(field.id)}>
-          <svg aria-hidden="true" viewBox="0 0 12 12" className="size-full" fill="none"
+          {field.checkMark && <svg aria-hidden="true" viewBox="0 0 12 12" className="size-full" fill="none"
             stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
             <path d={checkMarkPath} />
-          </svg>
+          </svg>}
         </button> : <textarea {...props} className={`${props.className} overflow-hidden [overflow-wrap:anywhere]`}
           style={{ ...props.style, padding: `${100 / width}cqw ${200 / width}cqw`, lineHeight: 1.22 }}
           value={field.value} onChange={edit} autoFocus />}
         {selectedId === field.id && !adding && <button type="button" disabled={busy}
-          aria-label={field.checkMark ? 'ลบเครื่องหมายถูกนี้' : 'ลบช่องข้อความนี้'}
-          title={field.checkMark ? 'ลบเครื่องหมายถูกนี้' : 'ลบช่องข้อความนี้'}
+          aria-label={field.cover ? 'ลบพื้นที่ปิดทับนี้' : field.checkMark ? 'ลบเครื่องหมายถูกนี้' : 'ลบช่องข้อความนี้'}
+          title={field.cover ? 'ลบพื้นที่ปิดทับนี้' : field.checkMark ? 'ลบเครื่องหมายถูกนี้' : 'ลบช่องข้อความนี้'}
           className="absolute z-[12] grid size-6 cursor-pointer place-items-center rounded border border-red-300 bg-white text-red-700 shadow-sm hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-700 disabled:opacity-50"
           style={{
             left: `${100 * (x + w) / width}%`,
@@ -121,8 +152,8 @@ function Page({ sheet, index, adding, busy, onChange, onSelect, onAdd, onMove, o
               moveField(field, left, top)
               return
             }
-            const nextWidth = Math.min(width - x, Math.max(field.checkMark ? 5 : 24, left - x))
-            const nextHeight = Math.min(height - y, Math.max(field.checkMark ? 5 : 12, top - y))
+            const nextWidth = Math.min(width - x, Math.max(field.cover ? 2 : field.checkMark ? 5 : 24, left - x))
+            const nextHeight = Math.min(height - y, Math.max(field.cover ? 2 : field.checkMark ? 5 : 12, top - y))
             if (nextWidth !== w || nextHeight !== h) onMove(field.id, [x, y, nextWidth, nextHeight])
           }
           return <button key={action} type="button" disabled={busy || adding}
@@ -164,7 +195,7 @@ function App() {
   const [status, setStatus] = useState('รองรับข้อความภาษาไทยและอังกฤษ')
   const [busy, setBusy] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const [adding, setAdding] = useState<'text' | 'check' | null>(null)
+  const [adding, setAdding] = useState<'text' | 'check' | 'cover' | null>(null)
   const [added, setAdded] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
   const [latestFontSize, setLatestFontSize] = useState<number | null>(null)
@@ -231,7 +262,7 @@ function App() {
     })))
   }
 
-  function add(index: number, x: number, y: number) {
+  function add(index: number, x: number, y: number, mask?: Field['box']) {
     const id = crypto.randomUUID()
     const checkMark = adding === 'check'
     setSheets(current => current.map((sheet, pageIndex) => {
@@ -242,8 +273,8 @@ function App() {
       return {
         ...sheet,
         fields: [...sheet.fields, {
-          id, box: [left, top, checkMark ? markSize : Math.min(220, sheet.width - left), checkMark ? markSize : 18], type: 'text',
-          label: checkMark ? 'เครื่องหมายถูกที่เพิ่ม' : 'ข้อความที่เพิ่ม', value: '', alignment: 'left', added: true, checkMark,
+          id, box: mask ?? [left, top, checkMark ? markSize : Math.min(220, sheet.width - left), checkMark ? markSize : 18], type: 'text',
+          label: mask ? 'พื้นที่ปิดทับ' : checkMark ? 'เครื่องหมายถูกที่เพิ่ม' : 'ข้อความที่เพิ่ม', value: '', alignment: 'left', added: true, checkMark, cover: Boolean(mask),
         }],
       }
     }))
@@ -319,7 +350,7 @@ function App() {
         <button className="button" disabled={busy || !sheets.length} onClick={() => void output(true)}>พิมพ์</button>
         <button className="button primary" disabled={busy || !sheets.length} onClick={() => void output(false)}>บันทึก PDF</button>
       </div>
-      {selectedField && !selectedField.checkMark && selected && <label className="flex items-center gap-2 text-sm">
+      {selectedField && !selectedField.checkMark && !selectedField.cover && selected && <label className="flex items-center gap-2 text-sm">
         ขนาดตัวอักษร
         <select className="button" aria-label="ขนาดตัวอักษร" value={selectedField.fontSize ?? ''}
           disabled={busy} onChange={event => {
@@ -346,9 +377,10 @@ function App() {
             <div className="flex flex-wrap gap-2">
               <button className={`button ${adding === 'text' ? 'primary' : ''}`} aria-pressed={adding === 'text'} disabled={busy} onClick={() => setAdding(adding === 'text' ? null : 'text')}>＋ เพิ่มข้อความ</button>
               <button className={`button ${adding === 'check' ? 'primary' : ''}`} aria-pressed={adding === 'check'} disabled={busy} onClick={() => setAdding(adding === 'check' ? null : 'check')}>✓ เพิ่มเครื่องหมายถูก</button>
+              <button className={`button ${adding === 'cover' ? 'primary' : ''}`} aria-pressed={adding === 'cover'} disabled={busy} onClick={() => setAdding(adding === 'cover' ? null : 'cover')}>ปิดทับข้อความ</button>
               <button className="button" disabled={busy || !added.length} onClick={() => { const id = added.at(-1); if (id) deleteAdded(id) }}>ลบรายการที่เพิ่มล่าสุด</button>
             </div>
-            <p className="mt-2 text-sm text-slate-600">คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเครื่องมือแล้วคลิกบนหน้าเอกสาร ลาก ✥ เพื่อย้าย หรือ ⤡ เพื่อขยายช่องข้อความ กด Enter เพื่อขึ้นบรรทัดใหม่</p>
+            <p className="mt-2 text-sm text-slate-600">ใช้ปิดทับข้อความแล้วลากคลุมบริเวณที่ต้องการ คลิกช่องสีฟ้าเพื่อกรอก หรือเลือกเครื่องมือแล้วคลิกบนหน้าเอกสาร ลาก ✥ เพื่อย้าย หรือ ⤡ เพื่อขยายช่องข้อความ กด Enter เพื่อขึ้นบรรทัดใหม่</p>
           </div>
         </>}
       </aside>
@@ -357,7 +389,7 @@ function App() {
         onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
         onDrop={event => { event.preventDefault(); setDragging(false); void open(event.dataTransfer.files[0]) }}>
         {sheets.length ? sheets.map((sheet, index) => <Page key={index} sheet={sheet} index={index}
-          busy={busy} adding={adding !== null} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y) => add(index, x, y)} onMove={(id, box) => move(index, id, box)} onDelete={deleteAdded} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
+          busy={busy} adding={adding !== null} covering={adding === 'cover'} onChange={field => update(index, field)} onSelect={id => selectField(index, id)} onAdd={(x, y, mask) => add(index, x, y, mask)} onMove={(id, box) => move(index, id, box)} onDelete={deleteAdded} selectedId={selected?.index === index ? selected.id : undefined} onError={setStatus} />) :
           <div className="mx-auto mt-[4vh] max-w-[700px] rounded-3xl border border-dashed border-slate-400 bg-white px-4 py-16 text-center">
             <span className="inline-grid h-[68px] w-[62px] place-items-center rounded-xl bg-blue-100 text-sm font-bold text-blue-800">PDF</span>
             <h2 className="mt-3 text-2xl font-bold">เปิดไฟล์เพื่อเริ่มกรอก</h2>
